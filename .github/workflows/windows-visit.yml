@@ -44,12 +44,12 @@ jobs:
         shell: pwsh
         run: |
           $env:TEMINEKO_STARTUP_ERROR_LOG = Join-Path $env:RUNNER_TEMP 'temineko-startup-error.log'
-          & ./dist/TemiNeko-Visit.exe --check-install
-          if ($LASTEXITCODE -ne 0) {
+          $app = Start-Process -FilePath (Resolve-Path './dist/TemiNeko-Visit.exe').Path -ArgumentList '--check-install' -Wait -PassThru
+          if ($null -eq $app.ExitCode -or $app.ExitCode -ne 0) {
             if (Test-Path $env:TEMINEKO_STARTUP_ERROR_LOG) {
               Get-Content $env:TEMINEKO_STARTUP_ERROR_LOG
             }
-            throw "Packaged app failed to start (exit code $LASTEXITCODE)."
+            throw "Packaged app failed to start (exit code $($app.ExitCode))."
           }
       - uses: actions/upload-artifact@v7
         with:
