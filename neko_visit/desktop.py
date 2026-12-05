@@ -1,25 +1,22 @@
-"""Linux X11 desktop companion for remote cat visits."""
+"""Windows and Linux X11 desktop companion for remote cat visits."""
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import base64
-import fcntl
+import hashlib
 import io
 import math
 import os
-import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
 import mss
 from PIL import Image
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal
+from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -42,6 +39,7 @@ from neko_terminal.animation import act, read_pane, state
 from .cat_image import cat_sprite
 from .client import VisitConnection
 from .crypto import Invitation, parse_invitation
+from .desktop_platform import capture_bounds, desktop_error, discover_wallpaper, register_windows_protocol
 from .ipc import InviteReceiver, send_to_running
 from .preview import PreviewReceipt, VisitPreview, nearby_host_x
 
@@ -72,28 +70,6 @@ def _decode_image(encoded: str, max_width: int, max_height: int) -> Image.Image:
             raise ValueError("畫面尺寸過大")
         image.load()
         return image.convert("RGBA")
-
-
-def _discover_wallpaper() -> Path | None:
-    candidate = os.environ.get("NEKO_VISIT_WALLPAPER")
-    if candidate and Path(candidate).is_file():
-        return Path(candidate)
-    try:
-        result = subprocess.run(
-            ["gsettings", "get", "org.gnome.desktop.background", "picture-uri"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-        )
-        uri = ast.literal_eval(result.stdout.strip())
-        if isinstance(uri, str) and uri.startswith("file://"):
-            path = Path(unquote(urlparse(uri).path))
-            if path.is_file():
-                return path
-    except (OSError, ValueError, SyntaxError, subprocess.TimeoutExpired):
-        pass
-    return None
 
 
 class NetworkEvents(QObject):
@@ -212,6 +188,7 @@ class VisitWindow(QMainWindow):
         if screen is None:
             raise RuntimeError("找不到桌面螢幕")
         self.screen_geometry = screen.geometry()
+        self.screen_scale = screen.devicePixelRatio() if sys.platform == "win32" else 1.0
         self.overlay = CatOverlay(self.screen_geometry)
         self.overlay.show()
         self.invite_receiver: InviteReceiver | None = None
@@ -313,7 +290,7 @@ class VisitWindow(QMainWindow):
         stored = self.settings.value("wallpaper")
         if stored and Path(str(stored)).is_file():
             return Path(str(stored))
-        return _discover_wallpaper()
+        return discover_wallpaper()
 
     def _load_wallpaper(self) -> bool:
         path = self._wallpaper_path()
@@ -420,17 +397,15 @@ class VisitWindow(QMainWindow):
         return nearby_host_x(round(self.visitor_x * width), width) / width
 
     def _capture(self, rect: tuple[int, int, int, int]) -> Image.Image:
-        x, y, width, height = rect
         with mss.mss() as grabber:
             shot = grabber.grab(
-                {
-                    "left": self.screen_geometry.x() + x,
-                    "top": self.screen_geometry.y() + y,
-                    "width": width,
-                    "height": height,
-                }
+                capture_bounds(
+                    rect,
+                    (self.screen_geometry.x(), self.screen_geometry.y()),
+                    self.screen_scale,
+                )
             )
-            return Image.frombytes("RGB", shot.size, shot.rgb)
+            return Image.frombytes("RGB", shot.size, shot.rgb).resize((rect[2], rect[3]), Image.Resampling.LANCZOS)
 
     def _send_preview(self) -> None:
         if not (self.ready and self.role == "host" and self.network and self.wallpaper and self.visitor_image):
@@ -612,31 +587,42 @@ class VisitWindow(QMainWindow):
 
 
 def main() -> None:
-    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
-        print("neko-visit 第一版需要 Linux X11 桌面工作階段。", file=sys.stderr)
+    if sys.argv[1:] == ["--check-install"]:
+        print("TemiNeko Visit desktop dependencies are available.")
+        return
+    error = desktop_error()
+    if error is not None:
+        print(error, file=sys.stderr)
         raise SystemExit(2)
     if len(sys.argv) > 2:
         print("用法：neko-visit [邀請連結]", file=sys.stderr)
         raise SystemExit(2)
     incoming = sys.argv[1] if len(sys.argv) == 2 else ""
     app = QApplication(sys.argv)
-    server_name = f"temineko-visit-{os.getuid()}"
+    server_name = "temineko-visit-" + hashlib.sha256(str(default_path()).encode("utf-8")).hexdigest()[:16]
     if send_to_running(server_name, incoming):
         return
     lock_path = default_path().with_name("visit-app.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("TemiNeko 桌面程式已經開啟。", file=sys.stderr)
-            raise SystemExit(2) from None
+    lock = QLockFile(str(lock_path))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        print("TemiNeko 桌面程式已經開啟，或無法取得程式鎖。", file=sys.stderr)
+        raise SystemExit(2)
+    try:
         window = VisitWindow()
         window.invite_receiver = InviteReceiver(server_name, window.open_invitation)
+        if sys.platform == "win32":
+            try:
+                register_windows_protocol(Path(sys.argv[0]))
+            except OSError as exc:
+                window.status_label.setText(f"無法註冊邀請連結，仍可貼上連結：{exc}")
         window.show()
         if incoming:
             QTimer.singleShot(0, lambda: window.open_invitation(incoming))
         raise SystemExit(app.exec())
+    finally:
+        lock.unlock()
 
 
 if __name__ == "__main__":

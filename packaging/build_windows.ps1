@@ -1,0 +1,22 @@
+$ErrorActionPreference = "Stop"
+
+if (-not $IsWindows -and $env:OS -ne "Windows_NT") {
+    throw "Run this build on Windows."
+}
+
+python -m pip install -e '.[visit]' pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
+
+python -m PyInstaller `
+    --noconfirm --clean --onefile --windowed `
+    --name TemiNeko-Visit `
+    --collect-all aiortc `
+    --collect-all av `
+    --collect-all llvmlite `
+    --collect-all numba `
+    --collect-all mss `
+    --collect-all websockets `
+    packaging/windows_entry.py
+if ($LASTEXITCODE -ne 0) { throw "Windows executable build failed." }
+
+Write-Host "Built dist/TemiNeko-Visit.exe"

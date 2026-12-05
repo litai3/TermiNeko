@@ -7,7 +7,7 @@
 |---|---|---|
 | `neko_api/` | Python | **所有計算和紀錄**：營養模型、心情、體重、紀錄、存檔（`state.json`）、`neko-core` 指令、HTTP API、體重模擬 |
 | `neko_terminal/` | Python | **畫面和終端機互動**：像素貓動畫、`neko shell`、Claude Code 外掛用的畫面 |
-| `neko_visit/` | Python | **桌面拜訪**：Linux X11 浮動貓咪、小視窗、邀請、端對端加密與連線服務 |
+| `neko_visit/` | Python | **桌面拜訪**：Windows／Linux X11 浮動貓咪、小視窗、邀請、端對端加密與連線服務 |
 | `mod/` | TypeScript | Claude Code 外掛：輸入框上方的貓 |
 | `codex/` | Codex 外掛 | 在對話裡查狀態、餵貓、玩球，和終端機共用存檔 |
 
@@ -29,7 +29,7 @@ make install    # 裝到 ~/.local/bin，之後在哪裡都能直接打 neko shel
 
 ---
 
-## 遠端拜訪（Linux X11）
+## 遠端拜訪（Windows／Linux X11）
 
 雙方只需安裝 TemiNeko 的桌面版。主人按「邀請朋友接待」，把畫面中的邀請連結傳給朋友；朋友把連結貼進「接受貓咪拜訪」，雙方各自確認後開始。連結內含服務位址與一次性邀請碼，10 分鐘後失效。拜訪時主人桌面上的貓會暫時離開，主人端小視窗顯示朋友桌布上雙方貓咪附近的區域。
 
@@ -39,9 +39,13 @@ make install-visit      # 安裝桌面程式並註冊 temineko:// 邀請連結
 make visit-service      # 本機測試用連線服務；跨網路使用需部署公開的 wss 服務
 ```
 
-正式使用時，主人先在桌面程式的「連線服務」欄填入專案部署的 `wss://網域/visit`；朋友貼上邀請連結後會自動帶入同一服務位址。執行 `make install-visit` 後，也能直接開啟 `temineko://` 邀請連結；已有桌面程式開啟時，連結會送到現有視窗。接待者可選擇桌布檔；程式會先嘗試讀取 GNOME 桌布。預設不傳送應用程式、圖示、通知或游標；接待者按「開放應用程式畫面」並再次確認後，才會傳送訪客貓咪附近的實際畫面。分享期間有紅色提示，可隨時按鈕停止，拜訪結束後許可清除。
+Windows 使用者可下載 Windows 工作流程產生的 `TemiNeko-Visit.exe`，直接開啟；不需要另外安裝 Python。首次啟動會替目前使用者註冊 `temineko://` 邀請連結，無需管理員權限。在 Windows 原始碼目錄也可用 PowerShell 執行 `./packaging/build_windows.ps1` 自行建置。終端機的 `neko shell` 仍只支援 Unix 類系統。
 
-畫面傳輸經邀請秘密綁定的端對端加密。程式會嘗試 WebRTC 直接連線；失敗時透過專案連線服務轉送密文。服務可自動提供 STUN 位址；「STUN」欄也可填 `stun:網域:3478` 覆寫，提高跨網路直連機率。部署方式與限制見 [遠端拜訪服務操作說明](docs/remote-visit-operations.md)。桌面版需要 X11 工作階段，現階段未支援 Wayland。
+Windows 版目前待實際 Windows 桌面驗收；工作流程會在 Windows 上跑拜訪測試、建置執行檔，並檢查打包後能載入依賴。首次試用時請確認浮動貓咪、桌布、顯示縮放及手動開關應用程式分享。
+
+正式使用時，主人先在桌面程式的「連線服務」欄填入專案部署的 `wss://網域/visit`；朋友貼上邀請連結後會自動帶入同一服務位址。Linux 執行 `make install-visit` 後，也能直接開啟 `temineko://` 邀請連結；已有桌面程式開啟時，連結會送到現有視窗。接待者可選擇桌布檔；程式會先嘗試讀取 Windows 或 GNOME 的桌布。預設不傳送應用程式、圖示、通知或游標；接待者按「開放應用程式畫面」並再次確認後，才會傳送訪客貓咪附近的實際畫面。分享期間有紅色提示，可隨時按鈕停止，拜訪結束後許可清除。
+
+畫面傳輸經邀請秘密綁定的端對端加密。程式會嘗試 WebRTC 直接連線；失敗時透過專案連線服務轉送密文。服務可自動提供 STUN 位址；「STUN」欄也可填 `stun:網域:3478` 覆寫，提高跨網路直連機率。部署方式與限制見 [遠端拜訪服務操作說明](docs/remote-visit-operations.md)。Linux 桌面版需要 X11 工作階段，現階段未支援 Wayland。Windows 版目前以主要螢幕為拜訪畫面；若桌布是動態背景或無法讀取，接待者需自行選擇圖片。
 
 ---
 
@@ -235,7 +239,7 @@ make clean      # 刪掉編譯產物和快取
 │   ├── scene.py         組合畫面、輸出 Raster 格子
 │   ├── terminal.py      全螢幕與 tmux 窗格
 │   └── shell.py         neko shell：pty、找空白處、讓位、狀態列
-├── neko_visit/          Linux X11 桌面拜訪、連線與加密
+├── neko_visit/          Windows／Linux X11 桌面拜訪、連線與加密
 ├── mod/                 Claude Code 外掛（hooks/register.tsx）
 ├── tests/               pytest
 ├── Makefile

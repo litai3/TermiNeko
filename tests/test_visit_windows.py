@@ -1,0 +1,70 @@
+"""Windows desktop boundaries that can be checked without a Windows display."""
+
+from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+
+from neko_api import file_lock
+from neko_visit import desktop_platform
+
+
+def test_windows_cat_state_uses_byte_lock(tmp_path, monkeypatch):
+    operations = []
+    fake_msvcrt = SimpleNamespace(
+        LK_LOCK=1,
+        LK_UNLCK=2,
+        locking=lambda fd, mode, size: operations.append((mode, size)),
+    )
+    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+    monkeypatch.setattr(file_lock.sys, "platform", "win32")
+
+    path = tmp_path / "state.lock"
+    with file_lock.exclusive_file_lock(path):
+        assert path.exists()
+    assert operations == [(1, 1), (2, 1)]
+
+
+def test_windows_screen_coordinates_respect_display_scaling():
+    assert desktop_platform.capture_bounds((100, 40, 400, 240), (-1920, 0), 1.5) == {
+        "left": -1770,
+        "top": 60,
+        "width": 600,
+        "height": 360,
+    }
+
+
+def test_windows_desktop_does_not_require_x11(monkeypatch):
+    monkeypatch.setattr(desktop_platform.sys, "platform", "win32")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    assert desktop_platform.desktop_error() is None
+
+
+def test_windows_invite_handler_registers_for_current_user(tmp_path, monkeypatch):
+    values = {}
+
+    class Key:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    fake_winreg = SimpleNamespace(
+        HKEY_CURRENT_USER=1,
+        KEY_SET_VALUE=2,
+        REG_SZ=3,
+        CreateKeyEx=lambda root, path, reserved, access: Key(path),
+        SetValueEx=lambda key, name, reserved, kind, value: values.__setitem__((key.path, name), value),
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    monkeypatch.setattr(desktop_platform.sys, "platform", "win32")
+
+    executable = tmp_path / "TemiNeko Visit.exe"
+    desktop_platform.register_windows_protocol(executable)
+
+    assert values[(r"Software\Classes\temineko", "URL Protocol")] == ""
+    assert values[(r"Software\Classes\temineko\shell\open\command", "")] == f'"{executable}" "%1"'

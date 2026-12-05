@@ -61,7 +61,7 @@ class VisitPreview:
         top = max(0, min(visitor_position[1] - self.height // 2, wallpaper.height - self.height))
         rect = (left, top, self.width, self.height)
         if self.applications_shared:
-            # The X11 capture already contains the desktop overlay and both cats.
+            # Desktop capture includes the overlay where the compositor supports it.
             image = capture(rect)
             if image.size != (self.width, self.height):
                 raise ValueError("擷取畫面尺寸不正確")
