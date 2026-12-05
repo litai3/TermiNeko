@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+import runpy
 import sys
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from neko_api import file_lock
 from neko_visit import desktop_platform
+
+
+def test_packaged_startup_writes_diagnostic_log(tmp_path, monkeypatch):
+    def fail():
+        raise RuntimeError("packaged import failed")
+
+    monkeypatch.setitem(sys.modules, "neko_visit.desktop", SimpleNamespace(main=fail))
+    monkeypatch.setenv("TEMINEKO_STARTUP_ERROR_LOG", str(tmp_path / "startup-error.log"))
+    entry = Path(__file__).resolve().parents[1] / "packaging" / "windows_entry.py"
+
+    with pytest.raises(RuntimeError, match="packaged import failed"):
+        runpy.run_path(str(entry), run_name="__main__")
+
+    assert "RuntimeError: packaged import failed" in (tmp_path / "startup-error.log").read_text(encoding="utf-8")
 
 
 def test_windows_cat_state_uses_byte_lock(tmp_path, monkeypatch):
