@@ -42,7 +42,8 @@ from neko_terminal.animation import act, read_pane, state
 from .cat_image import cat_sprite
 from .client import VisitConnection
 from .crypto import Invitation, parse_invitation
-from .preview import VisitPreview, nearby_host_x
+from .ipc import InviteReceiver, send_to_running
+from .preview import PreviewReceipt, VisitPreview, nearby_host_x
 
 WORLD_WIDTH = 160
 SPRITE_WIDTH = 96
@@ -138,22 +139,24 @@ class NetworkRunner:
         self.thread = threading.Thread(target=lambda: asyncio.run(run()), daemon=True)
         self.thread.start()
 
-    def _schedule(self, coroutine) -> None:
+    def _schedule(self, coroutine) -> Future | None:
         if self.loop is not None:
             try:
-                asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+                return asyncio.run_coroutine_threadsafe(coroutine, self.loop)
             except RuntimeError:
                 coroutine.close()
         else:
             coroutine.close()
+        return None
 
     def confirm(self) -> None:
         if self.connection is not None:
             self._schedule(self.connection.confirm())
 
-    def send(self, message: dict) -> None:
+    def send(self, message: dict) -> Future | None:
         if self.connection is not None:
-            self._schedule(self.connection.send(message))
+            return self._schedule(self.connection.send(message))
+        return None
 
     def stop(self) -> None:
         self.stop_requested = True
@@ -211,6 +214,7 @@ class VisitWindow(QMainWindow):
         self.screen_geometry = screen.geometry()
         self.overlay = CatOverlay(self.screen_geometry)
         self.overlay.show()
+        self.invite_receiver: InviteReceiver | None = None
         self.settings = QSettings("TemiNeko", "Visit")
         self.network: NetworkRunner | None = None
         self.invitation: Invitation | None = None
@@ -218,6 +222,9 @@ class VisitWindow(QMainWindow):
         self.role: str | None = None
         self.ready = False
         self.preview = VisitPreview()
+        self.preview_receipt = PreviewReceipt()
+        self.share_revision = 0
+        self.preview_pending: Future | None = None
         self.wallpaper: Image.Image | None = None
         self.local_image: Image.Image | None = None
         self.visitor_image: Image.Image | None = None
@@ -366,6 +373,18 @@ class VisitWindow(QMainWindow):
             return
         self._start_connection(invitation, "host")
 
+    def open_invitation(self, invitation_text: str) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if not invitation_text:
+            return
+        if self.role is not None:
+            self.status_label.setText("目前正在拜訪，請先結束這一場。")
+            return
+        self.code_input.setText(invitation_text)
+        self._start_host()
+
     def _care(self, operation: str, animation: str) -> None:
         result = core.run({"op": operation})
         if result["ok"]:
@@ -416,6 +435,8 @@ class VisitWindow(QMainWindow):
     def _send_preview(self) -> None:
         if not (self.ready and self.role == "host" and self.network and self.wallpaper and self.visitor_image):
             return
+        if self.preview_pending is not None and not self.preview_pending.done():
+            return
         screen_width = self.screen_geometry.width()
         screen_height = self.screen_geometry.height()
         visitor_x = round(self.visitor_x * screen_width)
@@ -435,15 +456,19 @@ class VisitWindow(QMainWindow):
                 sprites,
                 self._capture,
             )
-            self.network.send(
+            self.preview_pending = self.network.send(
                 {
                     "type": "preview",
                     "image": _encode_image(frame, "JPEG", quality=75),
                     "sharing": self.preview.applications_shared,
+                    "revision": self.share_revision,
                 }
             )
         except Exception as exc:
-            self.preview.stop_sharing()
+            if self.preview.applications_shared:
+                self.preview.stop_sharing()
+                self.share_revision += 1
+                self.network.send({"type": "share_state", "sharing": False, "revision": self.share_revision})
             self.overlay.sharing = False
             self.overlay.update()
             self.share_button.setText("開放應用程式畫面")
@@ -467,8 +492,15 @@ class VisitWindow(QMainWindow):
             self.status_label.setText("正在分享應用程式畫面；按上方按鈕可立即停止。")
         self.overlay.sharing = self.preview.applications_shared
         self.overlay.update()
-        if not self.preview.applications_shared:
-            self._send_preview()
+        if self.preview_pending is not None:
+            self.preview_pending.cancel()
+            self.preview_pending = None
+        self.share_revision += 1
+        if self.network is not None:
+            self.network.send(
+                {"type": "share_state", "sharing": self.preview.applications_shared, "revision": self.share_revision}
+            )
+        self._send_preview()
 
     def _on_event(self, event: dict) -> None:
         kind = event.get("type")
@@ -518,7 +550,18 @@ class VisitWindow(QMainWindow):
                 self.overlay.visitor_x = self.visitor_x
                 self.overlay.local_x = self._host_x_fraction()
                 self.overlay.update()
+            elif message.get("type") == "share_state" and self.role == "owner":
+                revision = int(message["revision"])
+                sharing = message["sharing"]
+                if not isinstance(sharing, bool):
+                    raise ValueError("分享狀態不正確")
+                self.preview_receipt.change_mode(revision, sharing)
+                if not self.preview_receipt.sharing:
+                    self.preview_label.clear()
+                    self.preview_label.setText("接待者已停止分享應用程式畫面，等待桌布畫面...")
             elif message.get("type") == "preview" and self.role == "owner":
+                if not self.preview_receipt.accept_frame(int(message["revision"]), message["sharing"]):
+                    return
                 image = _decode_image(message["image"], 800, 480)
                 self.preview_label.setPixmap(_pixmap(image).scaled(400, 240, Qt.AspectRatioMode.KeepAspectRatio))
         except (KeyError, TypeError, ValueError, OSError) as exc:
@@ -526,6 +569,11 @@ class VisitWindow(QMainWindow):
 
     def _reset_visit(self) -> None:
         self.preview.end_visit()
+        if self.preview_pending is not None:
+            self.preview_pending.cancel()
+            self.preview_pending = None
+        self.share_revision = 0
+        self.preview_receipt = PreviewReceipt()
         self.overlay.sharing = False
         self.overlay.local_away = False
         self.overlay.local_x = self.local_x
@@ -567,6 +615,14 @@ def main() -> None:
     if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
         print("neko-visit 第一版需要 Linux X11 桌面工作階段。", file=sys.stderr)
         raise SystemExit(2)
+    if len(sys.argv) > 2:
+        print("用法：neko-visit [邀請連結]", file=sys.stderr)
+        raise SystemExit(2)
+    incoming = sys.argv[1] if len(sys.argv) == 2 else ""
+    app = QApplication(sys.argv)
+    server_name = f"temineko-visit-{os.getuid()}"
+    if send_to_running(server_name, incoming):
+        return
     lock_path = default_path().with_name("visit-app.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+") as lock:
@@ -575,9 +631,11 @@ def main() -> None:
         except BlockingIOError:
             print("TemiNeko 桌面程式已經開啟。", file=sys.stderr)
             raise SystemExit(2) from None
-        app = QApplication(sys.argv)
         window = VisitWindow()
+        window.invite_receiver = InviteReceiver(server_name, window.open_invitation)
         window.show()
+        if incoming:
+            QTimer.singleShot(0, lambda: window.open_invitation(incoming))
         raise SystemExit(app.exec())
 
 

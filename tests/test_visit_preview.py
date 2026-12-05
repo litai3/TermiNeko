@@ -1,6 +1,6 @@
 from PIL import Image
 
-from neko_visit.preview import VisitPreview, nearby_host_x
+from neko_visit.preview import PreviewReceipt, VisitPreview, nearby_host_x
 
 
 def test_actual_applications_are_only_captured_during_explicit_sharing():
@@ -39,3 +39,13 @@ def test_cat_at_screen_edge_is_visible_without_leaking_apps():
 
     frame = preview.frame(wallpaper, (0, 79), [(cat, -10, 60)], forbidden_capture)
     assert frame.getpixel((0, 10)) == (255, 165, 0)
+
+
+def test_stop_sharing_rejects_older_captured_frames():
+    receipt = PreviewReceipt()
+    assert receipt.accept_frame(revision=0, sharing=False)
+    receipt.change_mode(revision=1, sharing=True)
+    assert receipt.accept_frame(revision=1, sharing=True)
+    receipt.change_mode(revision=2, sharing=False)
+    assert not receipt.accept_frame(revision=1, sharing=True)
+    assert receipt.accept_frame(revision=2, sharing=False)

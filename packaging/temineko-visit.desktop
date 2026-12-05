@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TemiNeko Visit
+Comment=讓貓咪拜訪朋友的桌面
+Exec=@EXEC@ %u
+Terminal=false
+Categories=Utility;
+MimeType=x-scheme-handler/temineko;

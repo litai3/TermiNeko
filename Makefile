@@ -62,6 +62,9 @@ visit: $(VENV)/.visit-ready ## 啟動 Linux X11 桌面貓咪與遠端拜訪視�
 
 install-visit: $(VENV)/.visit-ready ## 把桌面程式安裝到 ~/.local/bin
 	install -Dm755 $(VENV)/bin/neko-visit $(PREFIX)/bin/neko-visit
+	install -Dm644 packaging/temineko-visit.desktop $(PREFIX)/share/applications/temineko-visit.desktop
+	sed -i 's|@EXEC@|$(abspath $(PREFIX))/bin/neko-visit|g' $(PREFIX)/share/applications/temineko-visit.desktop
+	@if command -v xdg-mime >/dev/null; then xdg-mime default temineko-visit.desktop x-scheme-handler/temineko; fi
 
 test: $(VENV)/.visit-ready ## 跑 Python 測試
 	$(VENV)/bin/pytest -q

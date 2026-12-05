@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from PIL import Image
 
@@ -14,6 +15,22 @@ def nearby_host_x(visitor_x: int, screen_width: int) -> int:
     """Keep the host's cat inside the small view centered on the visitor."""
     offset = 110 if visitor_x + 110 <= screen_width - 48 else -110
     return max(48, min(screen_width - 48, visitor_x + offset))
+
+
+@dataclass(slots=True)
+class PreviewReceipt:
+    """Rejects frames from a sharing mode that the host has already revoked."""
+
+    revision: int = 0
+    sharing: bool = False
+
+    def change_mode(self, revision: int, sharing: bool) -> None:
+        if revision > self.revision:
+            self.revision = revision
+            self.sharing = sharing
+
+    def accept_frame(self, revision: int, sharing: bool) -> bool:
+        return revision == self.revision and sharing == self.sharing
 
 
 class VisitPreview:
