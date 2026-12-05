@@ -5,7 +5,7 @@ PY     := $(VENV)/bin/python
 BIN    := $(VENV)/bin/neko
 
 .DEFAULT_GOAL := help
-.PHONY: help build shell cat codex line install uninstall api test fmt check venv clean visit-service
+.PHONY: help build shell cat codex line install uninstall api test fmt check venv clean visit visit-service install-visit
 
 help: ## 列出所有指令
 	@echo "make <指令>"
@@ -56,6 +56,12 @@ $(VENV)/.visit-ready: $(VENV)/.visit-server-ready pyproject.toml
 
 visit-service: $(VENV)/.visit-server-ready ## 啟動本機拜訪連線服務（正式部署需 HTTPS 反向代理）
 	$(VENV)/bin/neko-visit-service --port $(or $(PORT),8765)
+
+visit: $(VENV)/.visit-ready ## 啟動 Linux X11 桌面貓咪與遠端拜訪視窗
+	$(VENV)/bin/neko-visit
+
+install-visit: $(VENV)/.visit-ready ## 把桌面程式安裝到 ~/.local/bin
+	install -Dm755 $(VENV)/bin/neko-visit $(PREFIX)/bin/neko-visit
 
 test: $(VENV)/.visit-ready ## 跑 Python 測試
 	$(VENV)/bin/pytest -q

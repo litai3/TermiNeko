@@ -7,6 +7,7 @@
 |---|---|---|
 | `neko_api/` | Python | **所有計算和紀錄**：營養模型、心情、體重、紀錄、存檔（`state.json`）、`neko-core` 指令、HTTP API、體重模擬 |
 | `neko_terminal/` | Python | **畫面和終端機互動**：像素貓動畫、`neko shell`、Claude Code 外掛用的畫面 |
+| `neko_visit/` | Python | **桌面拜訪**：Linux X11 浮動貓咪、小視窗、邀請、端對端加密與連線服務 |
 | `mod/` | TypeScript | Claude Code 外掛：輸入框上方的貓 |
 | `codex/` | Codex 外掛 | 在對話裡查狀態、餵貓、玩球，和終端機共用存檔 |
 
@@ -25,6 +26,21 @@ make install    # 裝到 ~/.local/bin，之後在哪裡都能直接打 neko shel
 ```
 
 新領養的貓預設叫 **TCSG12**，改名：`.venv/bin/neko-core rename 小黑`。
+
+---
+
+## 遠端拜訪（Linux X11）
+
+雙方只需安裝 TemiNeko 的桌面版。主人按「邀請朋友接待」，把畫面中的邀請連結傳給朋友；朋友把連結貼進「接受貓咪拜訪」，雙方各自確認後開始。連結內含服務位址與一次性邀請碼，10 分鐘後失效。拜訪時主人桌面上的貓會暫時離開，主人端小視窗顯示朋友桌布上雙方貓咪附近的區域。
+
+```bash
+make visit              # 安裝桌面依賴並開啟 TemiNeko 桌面程式
+make visit-service      # 本機測試用連線服務；跨網路使用需部署公開的 wss 服務
+```
+
+正式使用時，主人先在桌面程式的「連線服務」欄填入專案部署的 `wss://網域/visit`；朋友貼上邀請連結後會自動帶入同一服務位址。接待者可選擇桌布檔；程式會先嘗試讀取 GNOME 桌布。預設不傳送應用程式、圖示、通知或游標；接待者按「開放應用程式畫面」並再次確認後，才會傳送訪客貓咪附近的實際畫面。分享期間有紅色提示，可隨時按鈕停止，拜訪結束後許可清除。
+
+畫面傳輸經邀請秘密綁定的端對端加密。程式會嘗試 WebRTC 直接連線；失敗時透過專案連線服務轉送密文。服務可自動提供 STUN 位址；「STUN」欄也可填 `stun:網域:3478` 覆寫，提高跨網路直連機率。部署方式與限制見 [遠端拜訪服務操作說明](docs/remote-visit-operations.md)。桌面版需要 X11 工作階段，現階段未支援 Wayland。
 
 ---
 
@@ -218,6 +234,7 @@ make clean      # 刪掉編譯產物和快取
 │   ├── scene.py         組合畫面、輸出 Raster 格子
 │   ├── terminal.py      全螢幕與 tmux 窗格
 │   └── shell.py         neko shell：pty、找空白處、讓位、狀態列
+├── neko_visit/          Linux X11 桌面拜訪、連線與加密
 ├── mod/                 Claude Code 外掛（hooks/register.tsx）
 ├── tests/               pytest
 ├── Makefile

@@ -1,0 +1,57 @@
+"""Build the owner's small view with an explicit per-visit capture switch."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+
+from PIL import Image
+
+Capture = Callable[[tuple[int, int, int, int]], Image.Image]
+Sprite = tuple[Image.Image, int, int]
+
+
+def nearby_host_x(visitor_x: int, screen_width: int) -> int:
+    """Keep the host's cat inside the small view centered on the visitor."""
+    offset = 110 if visitor_x + 110 <= screen_width - 48 else -110
+    return max(48, min(screen_width - 48, visitor_x + offset))
+
+
+class VisitPreview:
+    def __init__(self, width: int = 400, height: int = 240):
+        if width <= 0 or height <= 0:
+            raise ValueError("小視窗尺寸必須大於零")
+        self.width = width
+        self.height = height
+        self.applications_shared = False
+
+    def share_applications(self) -> None:
+        self.applications_shared = True
+
+    def stop_sharing(self) -> None:
+        self.applications_shared = False
+
+    def end_visit(self) -> None:
+        self.stop_sharing()
+
+    def frame(
+        self,
+        wallpaper: Image.Image,
+        visitor_position: tuple[int, int],
+        sprites: Iterable[Sprite],
+        capture: Capture,
+    ) -> Image.Image:
+        left = max(0, min(visitor_position[0] - self.width // 2, wallpaper.width - self.width))
+        top = max(0, min(visitor_position[1] - self.height // 2, wallpaper.height - self.height))
+        rect = (left, top, self.width, self.height)
+        if self.applications_shared:
+            # The X11 capture already contains the desktop overlay and both cats.
+            image = capture(rect)
+            if image.size != (self.width, self.height):
+                raise ValueError("擷取畫面尺寸不正確")
+            return image.convert("RGB")
+
+        image = wallpaper.crop((left, top, left + self.width, top + self.height)).convert("RGBA")
+        for sprite, x, y in sprites:
+            sprite = sprite.convert("RGBA")
+            image.alpha_composite(sprite, (x - left, y - top))
+        return image.convert("RGB")
