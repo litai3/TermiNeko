@@ -497,11 +497,13 @@ def act(what, cols, scale, name, path, *, idle_salt=0):
     frame = state(read_pane(path, width), t, width, idle_salt=idle_salt)
     data = {"act": what, "t": t, "w": width, "from": frame.origin()}
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
-        try:
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
             json.dump(data, tmp)
-            tmp.flush()
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     return MESSAGES[what].format(name)
