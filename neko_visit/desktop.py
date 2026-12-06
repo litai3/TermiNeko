@@ -8,6 +8,7 @@ import hashlib
 import io
 import math
 import os
+import secrets
 import sys
 import threading
 import time
@@ -36,7 +37,7 @@ from neko_api import core
 from neko_api.store import default_path
 from neko_terminal.animation import act, read_pane, state
 
-from .cat_image import cat_sprite
+from .cat_image import cat_sprite, desktop_frame_x
 from .client import VisitConnection
 from .crypto import Invitation, parse_invitation
 from .desktop_platform import capture_bounds, desktop_error, discover_wallpaper, register_windows_protocol
@@ -193,6 +194,11 @@ class VisitWindow(QMainWindow):
         self.overlay.show()
         self.invite_receiver: InviteReceiver | None = None
         self.settings = QSettings("TemiNeko", "Visit")
+        try:
+            self.idle_salt = int(self.settings.value("idle_salt"))
+        except (TypeError, ValueError):
+            self.idle_salt = secrets.randbits(64)
+            self.settings.setValue("idle_salt", str(self.idle_salt))
         self.network: NetworkRunner | None = None
         self.invitation: Invitation | None = None
         self.invite_deadline: float | None = None
@@ -365,16 +371,15 @@ class VisitWindow(QMainWindow):
         result = core.run({"op": operation})
         if result["ok"]:
             name = result["cat"]["name"]
-            act(animation, 160, 1, name, default_path().with_name("pane.json"))
+            act(animation, 160, 1, name, default_path().with_name("pane.json"), idle_salt=self.idle_salt)
             self.status_label.setText(result.get("message") or f"{name} 很高興。")
         else:
             self.status_label.setText(result["error"])
 
-    @staticmethod
-    def _render_local() -> tuple[Image.Image, float]:
+    def _render_local(self) -> tuple[Image.Image, float]:
         pane = default_path().with_name("pane.json")
-        frame = state(read_pane(pane, WORLD_WIDTH), time.time(), WORLD_WIDTH)
-        return cat_sprite(frame), max(0.0, min(1.0, frame.x / WORLD_WIDTH))
+        frame = state(read_pane(pane, WORLD_WIDTH), time.time(), WORLD_WIDTH, idle_salt=self.idle_salt)
+        return cat_sprite(frame), desktop_frame_x(frame.x, self.idle_salt, WORLD_WIDTH) / WORLD_WIDTH
 
     def _update_local(self) -> None:
         if self.render_future is None or not self.render_future.done():
