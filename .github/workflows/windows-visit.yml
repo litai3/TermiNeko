@@ -39,7 +39,9 @@ jobs:
           tests/test_api.py
       - name: Build executable
         shell: pwsh
-        run: ./packaging/build_windows.ps1
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          & (Join-Path $env:GITHUB_WORKSPACE 'packaging/build_windows.ps1')
       - name: Check packaged imports
         shell: pwsh
         run: |

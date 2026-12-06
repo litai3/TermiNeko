@@ -39,7 +39,7 @@ make install-visit      # 安裝桌面程式並註冊 temineko:// 邀請連結
 make visit-service      # 本機測試用連線服務；跨網路使用需部署公開的 wss 服務
 ```
 
-Windows 使用者可下載 Windows 工作流程產生的 `TemiNeko-Visit.exe`，直接開啟；不需要另外安裝 Python。首次啟動會替目前使用者註冊 `temineko://` 邀請連結，無需管理員權限。在 Windows 原始碼目錄也可用 PowerShell 執行 `./packaging/build_windows.ps1` 自行建置。終端機的 `neko shell` 仍只支援 Unix 類系統。
+Windows 使用者可下載 Windows 工作流程產生的 `TemiNeko-Visit.exe`，直接開啟；不需要另外安裝 Python。首次啟動會替目前使用者註冊 `temineko://` 邀請連結，無需管理員權限。自行建置需要 Windows 上的 Python：在原始碼目錄開啟 PowerShell，執行 `./packaging/build_windows.ps1`，完成後到 `dist/TemiNeko-Visit.exe` 取用。從已開啟的 PowerShell 執行可保留錯誤輸出。終端機的 `neko shell` 仍只支援 Unix 類系統。
 
 Windows 版目前待實際 Windows 桌面驗收；工作流程會在 Windows 上跑拜訪測試、建置執行檔，並檢查打包後能載入依賴。首次試用時請確認浮動貓咪、桌布、顯示縮放及手動開關應用程式分享。
 
