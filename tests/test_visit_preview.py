@@ -1,6 +1,6 @@
 from PIL import Image
 
-from neko_visit.preview import PreviewReceipt, VisitPreview, nearby_host_x
+from neko_visit.preview import CatPositions, PreviewReceipt, VisitPreview
 
 
 def test_actual_applications_are_only_captured_during_explicit_sharing():
@@ -24,9 +24,33 @@ def test_actual_applications_are_only_captured_during_explicit_sharing():
     assert len(calls) == 1
 
 
-def test_host_cat_stays_in_the_visitors_small_view():
-    assert nearby_host_x(500, 1000) == 610
-    assert nearby_host_x(950, 1000) == 840
+def test_host_cat_moves_independently_of_visitor():
+    positions = CatPositions(local=0.25, visitor=0.5)
+    assert positions.local_screen_x(1000) == 250
+    positions.visitor = 0.8
+    assert positions.visitor_screen_x(1000) == 800
+    assert positions.local_screen_x(1000) == 250
+    positions.local = 0.4
+    assert positions.local_screen_x(1000) == 400
+
+
+def test_host_cat_appears_in_preview_only_when_near_visitor():
+    wallpaper = Image.new("RGB", (1000, 80), "blue")
+    host_cat = Image.new("RGBA", (10, 10), "orange")
+    positions = CatPositions(local=0.2, visitor=0.5)
+    preview = VisitPreview(100, 80)
+
+    def frame():
+        return preview.frame(
+            wallpaper,
+            (positions.visitor_screen_x(1000), 40),
+            [(host_cat, positions.local_screen_x(1000) - 5, 30)],
+            lambda _: None,
+        )
+
+    assert frame().getpixel((65, 35)) == (0, 0, 255)
+    positions.local = 0.52
+    assert frame().getpixel((65, 35)) == (255, 165, 0)
 
 
 def test_cat_at_screen_edge_is_visible_without_leaking_apps():

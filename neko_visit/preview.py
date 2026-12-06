@@ -11,10 +11,18 @@ Capture = Callable[[tuple[int, int, int, int]], Image.Image]
 Sprite = tuple[Image.Image, int, int]
 
 
-def nearby_host_x(visitor_x: int, screen_width: int) -> int:
-    """Keep the host's cat inside the small view centered on the visitor."""
-    offset = 110 if visitor_x + 110 <= screen_width - 48 else -110
-    return max(48, min(screen_width - 48, visitor_x + offset))
+@dataclass(slots=True)
+class CatPositions:
+    """Independent screen positions for the host's and visitor's cats."""
+
+    local: float = 0.5
+    visitor: float = 0.5
+
+    def local_screen_x(self, screen_width: int) -> int:
+        return round(self.local * screen_width)
+
+    def visitor_screen_x(self, screen_width: int) -> int:
+        return round(self.visitor * screen_width)
 
 
 @dataclass(slots=True)

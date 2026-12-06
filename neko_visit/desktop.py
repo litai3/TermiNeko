@@ -41,7 +41,7 @@ from .client import VisitConnection
 from .crypto import Invitation, parse_invitation
 from .desktop_platform import capture_bounds, desktop_error, discover_wallpaper, register_windows_protocol
 from .ipc import InviteReceiver, send_to_running
-from .preview import PreviewReceipt, VisitPreview, nearby_host_x
+from .preview import CatPositions, PreviewReceipt, VisitPreview
 
 WORLD_WIDTH = 160
 SPRITE_WIDTH = 96
@@ -205,8 +205,7 @@ class VisitWindow(QMainWindow):
         self.wallpaper: Image.Image | None = None
         self.local_image: Image.Image | None = None
         self.visitor_image: Image.Image | None = None
-        self.visitor_x = 0.5
-        self.local_x = 0.5
+        self.positions = CatPositions()
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.render_future: Future | None = self.pool.submit(self._render_local)
         self._build_ui()
@@ -381,20 +380,18 @@ class VisitWindow(QMainWindow):
         if self.render_future is None or not self.render_future.done():
             return
         try:
-            self.local_image, self.local_x = self.render_future.result()
+            self.local_image, self.positions.local = self.render_future.result()
         except Exception as exc:
             self.status_label.setText(f"貓咪畫面暫時無法更新：{exc}")
         else:
             self.overlay.local = _pixmap(self.local_image)
-            self.overlay.local_x = self._host_x_fraction() if self.role == "host" else self.local_x
+            self.overlay.local_x = self.positions.local
             self.overlay.update()
             if self.ready and self.role == "owner" and self.network is not None:
-                self.network.send({"type": "cat", "image": _encode_image(self.local_image, "PNG"), "x": self.local_x})
+                self.network.send(
+                    {"type": "cat", "image": _encode_image(self.local_image, "PNG"), "x": self.positions.local}
+                )
         self.render_future = self.pool.submit(self._render_local)
-
-    def _host_x_fraction(self) -> float:
-        width = self.screen_geometry.width()
-        return nearby_host_x(round(self.visitor_x * width), width) / width
 
     def _capture(self, rect: tuple[int, int, int, int]) -> Image.Image:
         with mss.mss() as grabber:
@@ -414,13 +411,13 @@ class VisitWindow(QMainWindow):
             return
         screen_width = self.screen_geometry.width()
         screen_height = self.screen_geometry.height()
-        visitor_x = round(self.visitor_x * screen_width)
+        visitor_x = self.positions.visitor_screen_x(screen_width)
         sprites = [(self.visitor_image, visitor_x - SPRITE_WIDTH // 2, screen_height - SPRITE_HEIGHT)]
         if self.local_image is not None:
             sprites.append(
                 (
                     self.local_image,
-                    round(self._host_x_fraction() * screen_width) - SPRITE_WIDTH // 2,
+                    self.positions.local_screen_x(screen_width) - SPRITE_WIDTH // 2,
                     screen_height - SPRITE_HEIGHT,
                 )
             )
@@ -520,10 +517,9 @@ class VisitWindow(QMainWindow):
                 position = float(message["x"])
                 if not math.isfinite(position):
                     raise ValueError("貓咪位置不正確")
-                self.visitor_x = max(0.0, min(1.0, position))
+                self.positions.visitor = max(0.0, min(1.0, position))
                 self.overlay.visitor = _pixmap(image)
-                self.overlay.visitor_x = self.visitor_x
-                self.overlay.local_x = self._host_x_fraction()
+                self.overlay.visitor_x = self.positions.visitor
                 self.overlay.update()
             elif message.get("type") == "share_state" and self.role == "owner":
                 revision = int(message["revision"])
@@ -551,7 +547,7 @@ class VisitWindow(QMainWindow):
         self.preview_receipt = PreviewReceipt()
         self.overlay.sharing = False
         self.overlay.local_away = False
-        self.overlay.local_x = self.local_x
+        self.overlay.local_x = self.positions.local
         self.overlay.visitor = None
         self.overlay.update()
         self.visitor_image = None
