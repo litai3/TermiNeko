@@ -12,6 +12,9 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from .crypto import Invitation, SecureSession, StalePacketError, validate_service_url
 
+FRAME_BUFFER_LIMIT = 64 * 1024
+DIRECT_STALL_SECONDS = 3.0
+
 
 class VisitConnection:
     def __init__(
@@ -33,6 +36,7 @@ class VisitConnection:
         self._rtc_task: asyncio.Task | None = None
         self._peer: RTCPeerConnection | None = None
         self._channel: RTCDataChannel | None = None
+        self._congested_since: float | None = None
         self._closed = False
         self._ended = False
         self._send_lock = asyncio.Lock()
@@ -64,18 +68,24 @@ class VisitConnection:
         await self._send_raw({"type": "confirm"})
 
     async def send(self, message: dict) -> None:
-        if (
-            self._channel is not None and self._channel.readyState == "open"
-            and message.get("type") in ("cat", "preview") and self._channel.bufferedAmount > 64 * 1024
-        ):
-            return
+        channel = self._channel
+        if channel is not None and channel.readyState == "open" and message.get("type") in ("cat", "preview"):
+            if channel.bufferedAmount > FRAME_BUFFER_LIMIT:
+                now = asyncio.get_running_loop().time()
+                if self._congested_since is None:
+                    self._congested_since = now
+                if now - self._congested_since < DIRECT_STALL_SECONDS:
+                    return
+                self._use_relay(channel)
+            else:
+                self._congested_since = None
         packet = self.secure.seal(message)
-        if self._channel is not None and self._channel.readyState == "open":
+        if channel is not None and self._channel is channel and channel.readyState == "open":
             try:
-                self._channel.send(packet)
+                channel.send(packet)
                 return
             except Exception:
-                self._channel = None
+                self._use_relay(channel)
         await self._send_raw({"type": "packet", "data": packet})
 
     async def next_event(self) -> dict[str, Any]:
@@ -108,6 +118,7 @@ class VisitConnection:
                         await self._send_raw({"type": "end"})
                     else:
                         await self.events.put({"type": "ready"})
+                        self._report_transport()
                 elif kind == "packet":
                     await self._receive_packet(message.get("data"))
                 elif kind == "signal":
@@ -148,26 +159,43 @@ class VisitConnection:
             self._bind_channel(channel)
 
         @peer.on("connectionstatechange")
-        async def on_state() -> None:
-            if peer.connectionState in ("failed", "closed"):
-                self._channel = None
-            await self.events.put({"type": "transport", "mode": "direct" if self._channel else "relay"})
+        def on_state() -> None:
+            if peer.connectionState in ("failed", "closed") and self._channel is not None:
+                self._use_relay(self._channel)
 
         self._peer = peer
         return peer
 
+    def _report_transport(self) -> None:
+        if self.secure.ready and not self._ended and not self._closed:
+            direct = self._channel is not None and self._channel.readyState == "open"
+            self.events.put_nowait({"type": "transport", "mode": "direct" if direct else "relay"})
+
+    def _use_relay(self, channel: RTCDataChannel) -> None:
+        self._channel = None
+        self._congested_since = None
+        if channel.readyState not in ("closing", "closed"):
+            channel.close()
+        self._report_transport()
+
     def _bind_channel(self, channel: RTCDataChannel) -> None:
         self._channel = channel
+        channel.bufferedAmountLowThreshold = FRAME_BUFFER_LIMIT
+
+        @channel.on("bufferedamountlow")
+        def on_drain() -> None:
+            if self._channel is channel:
+                self._congested_since = None
 
         @channel.on("open")
         def on_open() -> None:
-            asyncio.create_task(self.events.put({"type": "transport", "mode": "direct"}))
+            if self._channel is channel:
+                self._report_transport()
 
         @channel.on("close")
         def on_close() -> None:
             if self._channel is channel:
-                self._channel = None
-            asyncio.create_task(self.events.put({"type": "transport", "mode": "relay"}))
+                self._use_relay(channel)
 
         @channel.on("message")
         def on_message(packet: str | bytes) -> None:
@@ -176,7 +204,7 @@ class VisitConnection:
             asyncio.create_task(self._receive_packet(packet))
 
         if channel.readyState == "open":
-            asyncio.create_task(self.events.put({"type": "transport", "mode": "direct"}))
+            self._report_transport()
 
     async def _offer_direct(self) -> None:
         try:
@@ -186,8 +214,11 @@ class VisitConnection:
             await self._send_raw(
                 {"type": "signal", "data": {"type": peer.localDescription.type, "sdp": peer.localDescription.sdp}}
             )
-        except Exception as exc:
-            await self.events.put({"type": "transport", "mode": "relay", "reason": str(exc)})
+        except Exception:
+            if self._channel is not None:
+                self._use_relay(self._channel)
+            else:
+                self._report_transport()
 
     async def _receive_signal(self, signal: dict) -> None:
         if not isinstance(signal, dict) or signal.get("type") not in ("offer", "answer"):
@@ -200,8 +231,11 @@ class VisitConnection:
                 await self._send_raw(
                     {"type": "signal", "data": {"type": peer.localDescription.type, "sdp": peer.localDescription.sdp}}
                 )
-        except Exception as exc:
-            await self.events.put({"type": "transport", "mode": "relay", "reason": str(exc)})
+        except Exception:
+            if self._channel is not None:
+                self._use_relay(self._channel)
+            else:
+                self._report_transport()
 
     async def close(self) -> None:
         if self._closed:

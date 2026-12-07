@@ -652,8 +652,8 @@ class VisitWindow(QMainWindow):
         elif kind == "message":
             self._on_message(event.get("data", {}))
         elif kind == "transport":
-            mode = "直接連線" if event.get("mode") == "direct" else "加密中繼"
-            self.status_label.setText(f"貓咪正在拜訪：{mode}")
+            mode = "加密直連" if event.get("mode") == "direct" else "加密中繼"
+            self.status_label.setText(f"貓咪正在拜訪（本機傳送：{mode}）")
         elif kind == "error":
             if not self.ready:
                 self._end_visit()

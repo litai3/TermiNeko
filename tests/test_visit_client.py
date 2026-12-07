@@ -1,8 +1,10 @@
 import asyncio
+import json
 import socket
 import threading
 import time
 from contextlib import contextmanager
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import uvicorn
@@ -53,6 +55,8 @@ def test_clients_exchange_encrypted_message_and_end_once():
                 assert (await host.next_event())["type"] == "active"
                 assert (await owner.next_event())["type"] == "ready"
                 assert (await host.next_event())["type"] == "ready"
+                assert (await owner.next_event()) == {"type": "transport", "mode": "relay"}
+                assert (await host.next_event()) == {"type": "transport", "mode": "relay"}
                 await owner.send({"type": "cat", "name": "小黑"})
                 assert (await host.next_event())["data"] == {"type": "cat", "name": "小黑"}
             finally:
@@ -67,7 +71,7 @@ def test_clients_exchange_encrypted_message_and_end_once():
         asyncio.run(scenario(url))
 
 
-def test_clients_use_direct_channel_on_local_network():
+def test_clients_use_direct_channel_on_local_network(monkeypatch):
     async def await_type(connection, wanted):
         while True:
             event = await asyncio.wait_for(connection.next_event(), 8)
@@ -101,6 +105,14 @@ def test_clients_use_direct_channel_on_local_network():
             await await_ready_and_direct(host)
             await owner.send({"type": "cat", "name": "小黑"})
             assert (await await_type(host, "message"))["data"]["name"] == "小黑"
+
+            def failed_send(_packet):
+                raise RuntimeError("channel closed during send")
+
+            monkeypatch.setattr(owner._channel, "send", failed_send)
+            await owner.send({"type": "cat", "name": "小白"})
+            assert (await await_type(host, "message"))["data"]["name"] == "小白"
+            assert (await await_type(owner, "transport"))["mode"] == "relay"
         finally:
             if host is not None:
                 await host.close()
@@ -127,5 +139,32 @@ def test_late_relay_frame_after_direct_frame_does_not_report_decryption_failure(
         replacement = "A" if delayed[20] != "A" else "B"
         await host._receive_packet(delayed[:20] + replacement + delayed[21:])
         assert (await host.next_event()) == {"type": "error", "message": "無法解讀加密訊息"}
+
+    asyncio.run(scenario())
+
+
+def test_continuous_direct_backpressure_falls_back_to_encrypted_relay(monkeypatch):
+    async def scenario():
+        invitation = Invitation.create()
+        websocket = AsyncMock()
+        owner = VisitConnection(websocket, invitation, "owner", None, True)
+        host = VisitConnection(None, invitation, "host", None, True)
+        owner.secure.accept_hello(host.secure.hello())
+        host.secure.accept_hello(owner.secure.hello())
+        channel = Mock(readyState="open", bufferedAmount=100_000)
+        owner._bind_channel(channel)
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        monkeypatch.setattr(loop, "time", lambda: now)
+        await owner.send({"type": "cat", "frame": 1})
+        websocket.send.assert_not_called()
+        now += 5
+        await owner.send({"type": "cat", "frame": 2})
+        websocket.send.assert_awaited_once()
+        packet = json.loads(websocket.send.await_args.args[0])
+        assert host.secure.open(packet["data"]) == {"type": "cat", "frame": 2}
+        channel.close.assert_called_once()
+        assert (await owner.next_event())["mode"] == "direct"
+        assert (await owner.next_event())["mode"] == "relay"
 
     asyncio.run(scenario())
