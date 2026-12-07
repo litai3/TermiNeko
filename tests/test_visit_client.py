@@ -108,3 +108,24 @@ def test_clients_use_direct_channel_on_local_network():
 
     with running_service() as url:
         asyncio.run(scenario(url))
+
+
+def test_late_relay_frame_after_direct_frame_does_not_report_decryption_failure():
+    async def scenario():
+        invitation = Invitation.create()
+        owner = VisitConnection(None, invitation, "owner", None, True)
+        host = VisitConnection(None, invitation, "host", None, True)
+        owner.secure.accept_hello(host.secure.hello())
+        host.secure.accept_hello(owner.secure.hello())
+        delayed = owner.secure.seal({"type": "cat", "x": 1})
+        current = owner.secure.seal({"type": "cat", "x": 2})
+        await host._receive_packet(current)
+        await host._receive_packet(delayed)
+        assert (await host.next_event())["data"]["x"] == 2
+        assert host.events.empty()
+        # A damaged packet with the same old sequence must still surface an error.
+        replacement = "A" if delayed[20] != "A" else "B"
+        await host._receive_packet(delayed[:20] + replacement + delayed[21:])
+        assert (await host.next_event()) == {"type": "error", "message": "無法解讀加密訊息"}
+
+    asyncio.run(scenario())

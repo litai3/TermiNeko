@@ -93,6 +93,10 @@ def parse_invitation(text: str, default_service_url: str) -> tuple[str, Invitati
     return validate_service_url(default_service_url), Invitation.from_code(text)
 
 
+class StalePacketError(ValueError):
+    """An authenticated packet has already been superseded."""
+
+
 class SecureSession:
     """Encrypts application messages; the coordination service never receives the secret."""
 
@@ -170,12 +174,12 @@ class SecureSession:
                 raise ValueError("訊息太短")
             nonce, encrypted = raw[:12], raw[12:]
             sequence = int.from_bytes(nonce, "big")
-            if sequence <= self._received:
-                raise ValueError("重複或過期的訊息")
             message = json.loads(self._receive.decrypt(nonce, encrypted, bytes.fromhex(self.invitation.room)))
             if not isinstance(message, dict):
                 raise ValueError("訊息內容不正確")
         except (ValueError, UnicodeError, InvalidTag, binascii.Error) as exc:
             raise ValueError("無法解讀加密訊息") from exc
+        if sequence <= self._received:
+            raise StalePacketError("重複或過期的訊息")
         self._received = sequence
         return message

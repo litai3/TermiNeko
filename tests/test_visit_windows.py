@@ -165,3 +165,42 @@ def test_home_shows_terminal_status_and_keeps_it_visible_during_visits(tmp_path,
     finally:
         window.close()
         app.processEvents()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Qt desktop imports require Windows CI")
+def test_invite_waits_for_service_and_rejected_join_can_retry(monkeypatch):
+    from neko_visit import desktop
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setattr(desktop.VisitWindow, "_render_local", lambda self: None)
+    settings = {}
+    monkeypatch.setattr(
+        desktop, "QSettings", lambda *_: SimpleNamespace(value=settings.get, setValue=settings.__setitem__)
+    )
+    monkeypatch.setattr(desktop.VisitWindow, "_load_wallpaper", lambda self: True)
+    monkeypatch.setattr(desktop.NetworkRunner, "start", lambda *args: None)
+    app = desktop.QApplication.instance() or desktop.QApplication([])
+    window = desktop.VisitWindow()
+    window.render_timer.stop()
+    try:
+        window.service_input.setText("wss://visit.example.org/visit")
+        window._start_owner()
+        assert not window.code_input.text() and not window.copy_button.isEnabled()
+        window._on_event({"type": "created", "expires_in": 600})
+        link = window.code_input.text()
+        assert link.startswith("temineko://visit?") and window.copy_button.isEnabled()
+        window._end_visit()
+        window.code_input.setText(link)
+        window._start_host()
+        rejected = window.network
+        rejected.events.received.emit({"type": "error", "message": "邀請不存在"})
+        app.processEvents()
+        assert window.join_button.isEnabled() and window.role is None
+        assert window.status_label.text() == "邀請不存在"
+        window._start_host()
+        rejected.events.received.emit({"type": "ended"})
+        app.processEvents()
+        assert window.role == "host" and window.network is not rejected
+    finally:
+        window.close()
+        app.processEvents()

@@ -258,7 +258,7 @@ class VisitWindow(QMainWindow):
             self.idle_salt = secrets.randbits(64)
             self.settings.setValue("idle_salt", str(self.idle_salt))
         self.network: NetworkRunner | None = None
-        self.invitation: Invitation | None = None
+        self.owner_link: str | None = None
         self.invite_deadline: float | None = None
         self.role: str | None = None
         self.ready = False
@@ -352,6 +352,7 @@ class VisitWindow(QMainWindow):
         self.code_input.setPlaceholderText("把邀請連結貼給朋友，或在此貼上收到的邀請")
         layout.addWidget(self.code_input)
         self.copy_button = QPushButton("複製邀請")
+        self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(lambda: QApplication.clipboard().setText(self.code_input.text()))
         layout.addWidget(self.copy_button)
 
@@ -415,8 +416,6 @@ class VisitWindow(QMainWindow):
         return self._load_wallpaper()
 
     def _start_connection(self, invitation: Invitation, role: str) -> None:
-        self.invitation = invitation
-        self.invite_deadline = time.monotonic() + 600 if role == "owner" else None
         self.role = role
         self.ready = False
         events = NetworkEvents()
@@ -432,10 +431,11 @@ class VisitWindow(QMainWindow):
     def _start_owner(self) -> None:
         invitation = Invitation.create()
         try:
-            self.code_input.setText(invitation.link(self.service_input.text().strip()))
+            self.owner_link = invitation.link(self.service_input.text().strip())
         except ValueError as exc:
             self.status_label.setText(str(exc))
             return
+        self.code_input.clear()
         self._start_connection(invitation, "owner")
 
     def _start_host(self) -> None:
@@ -617,7 +617,10 @@ class VisitWindow(QMainWindow):
 
     def _on_event(self, event: dict) -> None:
         kind = event.get("type")
-        if kind == "created":
+        if kind == "created" and self.role == "owner" and self.owner_link:
+            self.invite_deadline = time.monotonic() + event.get("expires_in", 600)
+            self.code_input.setText(self.owner_link)
+            self.copy_button.setEnabled(True)
             self.status_label.setText("邀請碼已建立，10 分鐘內有效。請交給朋友。")
         elif kind == "join_request" and self.role == "owner":
             answer = QMessageBox.question(self, "確認拜訪", "有人輸入邀請碼。確認這是你邀請的朋友嗎？")
@@ -652,6 +655,8 @@ class VisitWindow(QMainWindow):
             mode = "直接連線" if event.get("mode") == "direct" else "加密中繼"
             self.status_label.setText(f"貓咪正在拜訪：{mode}")
         elif kind == "error":
+            if not self.ready:
+                self._end_visit()
             self.status_label.setText(event.get("message", "連線錯誤"))
         elif kind == "ended":
             self._reset_visit()
@@ -706,7 +711,11 @@ class VisitWindow(QMainWindow):
         self.overlay.visitor_bowl = None
         self.overlay.update()
         self.visitor_image = None
-        self.invitation = None
+        self.network = None
+        if self.owner_link:
+            self.code_input.clear()
+        self.owner_link = None
+        self.copy_button.setEnabled(False)
         self.invite_deadline = None
         self.role = None
         self.ready = False

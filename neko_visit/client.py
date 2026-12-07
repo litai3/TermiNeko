@@ -10,7 +10,7 @@ from typing import Any
 from aiortc import RTCConfiguration, RTCDataChannel, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from websockets.asyncio.client import ClientConnection, connect
 
-from .crypto import Invitation, SecureSession, validate_service_url
+from .crypto import Invitation, SecureSession, StalePacketError, validate_service_url
 
 
 class VisitConnection:
@@ -130,6 +130,8 @@ class VisitConnection:
     async def _receive_packet(self, packet: str) -> None:
         try:
             content = self.secure.open(packet)
+        except StalePacketError:
+            return
         except (RuntimeError, ValueError) as exc:
             await self.events.put({"type": "error", "message": str(exc)})
         else:
