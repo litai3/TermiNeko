@@ -6,6 +6,7 @@
     neko-core pet | play             摸摸、丟球
     neko-core rename 小黑            改名
     neko-core advance 6              快轉 6 小時（測試用）
+    neko-core rebirth                保留名字和紀錄，恢復初始狀態
     neko-core adopt [名字]           重新領養
     neko-core log [筆數]             最近的紀錄
 
@@ -44,6 +45,9 @@ def _parse(argv: list[str]) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows pipes can default to a legacy code page that cannot print Chinese text.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:] if argv is None else argv
     if args[:1] in (["-h"], ["--help"], ["help"]):
         print(__doc__)
