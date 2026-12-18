@@ -1,0 +1,43 @@
+name: Fork auto build
+
+# 只放在 fork 的預設分支。新分支建立時立刻觸發，
+# 之後每 10 分鐘補掃一次：分支最新 commit 還沒有打包 run 的就觸發。
+on:
+  create:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    if: github.event_name != 'create' || github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      # 這些分支 windows-visit.yml 自己會因 push 觸發，這裡不重複
+      SKIP: port/python-terminal integration/windows-loading
+    steps:
+      - name: Dispatch windows-visit for branches without a build
+        run: |
+          set -u
+          if [ "${{ github.event_name }}" = "create" ]; then
+            branches="${{ github.ref_name }}"
+          else
+            branches=$(gh api "repos/$REPO/branches" --paginate --jq '.[].name')
+          fi
+          for b in $branches; do
+            case " $SKIP " in *" $b "*) continue;; esac
+            sha=$(gh api "repos/$REPO/commits/$b" --jq .sha)
+            cdate=$(gh api "repos/$REPO/commits/$b" --jq .commit.committer.date)
+            # 只處理最近 24 小時內的 commit，避免把舊分支全部補打包
+            if [ $(( $(date +%s) - $(date -d "$cdate" +%s) )) -gt 86400 ]; then continue; fi
+            n=$(gh api "repos/$REPO/actions/workflows/windows-visit.yml/runs?head_sha=$sha" --jq .total_count || echo 0)
+            if [ "$n" != "0" ]; then continue; fi
+            echo "dispatch $b @ $sha"
+            gh workflow run windows-visit.yml --repo "$REPO" --ref "$b" || echo "skip $b (workflow 不支援手動觸發)"
+          done
